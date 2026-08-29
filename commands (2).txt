@@ -1,0 +1,123 @@
+=======================================================================
+ commands.txt
+ All HDFS and Hadoop Streaming commands used to reproduce this project.
+=======================================================================
+
+-----------------------------------------------------------------------
+1. HDFS DIRECTORY SETUP
+-----------------------------------------------------------------------
+hdfs dfs -mkdir -p /taxi_project/input/raw
+hdfs dfs -mkdir -p /taxi_project/input/cleaned
+hdfs dfs -mkdir -p /taxi_project/input/sample
+hdfs dfs -mkdir -p /taxi_project/output/hourly
+hdfs dfs -mkdir -p /taxi_project/output/daily
+hdfs dfs -mkdir -p /taxi_project/output/locations
+hdfs dfs -mkdir -p /taxi_project/output/top_revenue
+hdfs dfs -mkdir -p /taxi_project/output/payment
+hdfs dfs -mkdir -p /taxi_project/output/distance
+hdfs dfs -mkdir -p /taxi_project/output/routes
+hdfs dfs -mkdir -p /taxi_project/output/duration
+hdfs dfs -mkdir -p /taxi_project/output/anomalies
+hdfs dfs -mkdir -p /taxi_project/archive
+
+-----------------------------------------------------------------------
+2. UPLOAD RAW DATA
+-----------------------------------------------------------------------
+hdfs dfs -put yellow_tripdata_2025-01.csv /taxi_project/input/raw/
+hdfs dfs -put yellow_tripdata_2025-02.csv /taxi_project/input/raw/
+hdfs dfs -put yellow_tripdata_2025-03.csv /taxi_project/input/raw/
+
+hdfs dfs -ls -h /taxi_project/input/raw/
+hdfs dfs -du -h /taxi_project/input/raw/
+
+-----------------------------------------------------------------------
+3. UPLOAD CLEANED DATA (after running scripts\clean_taxi_data.py)
+-----------------------------------------------------------------------
+hdfs dfs -put C:\Users\user\Downloads\taxi_cleaned\yellow_tripdata_2025-01_cleaned.csv /taxi_project/input/cleaned/
+hdfs dfs -put C:\Users\user\Downloads\taxi_cleaned\yellow_tripdata_2025-02_cleaned.csv /taxi_project/input/cleaned/
+hdfs dfs -put C:\Users\user\Downloads\taxi_cleaned\yellow_tripdata_2025-03_cleaned.csv /taxi_project/input/cleaned/
+
+hdfs dfs -ls -h /taxi_project/input/cleaned/
+
+-----------------------------------------------------------------------
+4. UPLOAD THE 500K-RECORD SAMPLE (after running scripts\make_sample.py)
+-----------------------------------------------------------------------
+hdfs dfs -put C:\Users\user\Downloads\taxi_sample_500k.csv /taxi_project/input/sample/
+
+-----------------------------------------------------------------------
+5. CLUSTER / FILESYSTEM HEALTH CHECKS
+-----------------------------------------------------------------------
+hdfs dfs -ls /taxi_project
+hdfs fsck /taxi_project -files -blocks
+hdfsadmin -report
+
+-----------------------------------------------------------------------
+6. MAPREDUCE JOB EXECUTION (Hadoop Streaming)
+-----------------------------------------------------------------------
+
+--- (a) Hourly Demand ---
+hdfs dfs -rm -r /taxi_project/output/hourly_sample
+hadoop jar share\hadoop\tools\lib\hadoop-streaming-3.4.3.jar -files "file:///C:/hadoop/mapper_hourly.py,file:///C:/hadoop/reducer_hourly.py" -input /taxi_project/input/sample -output /taxi_project/output/hourly_sample -mapper "py -3.11 mapper_hourly.py" -reducer "py -3.11 reducer_hourly.py"
+hdfs dfs -cat /taxi_project/output/hourly_sample/part-00000
+
+--- (b) Daily Demand ---
+hdfs dfs -rm -r /taxi_project/output/daily
+hadoop jar share\hadoop\tools\lib\hadoop-streaming-3.4.3.jar -files "file:///C:/hadoop/mapper_daily.py,file:///C:/hadoop/reducer_daily.py" -input /taxi_project/input/sample -output /taxi_project/output/daily -mapper "py -3.11 mapper_daily.py" -reducer "py -3.11 reducer_daily.py"
+hdfs dfs -cat /taxi_project/output/daily/part-00000
+
+--- (c/d) Pickup Location Analysis + Revenue by Pickup Location ---
+hdfs dfs -rm -r /taxi_project/output/locations
+hadoop jar share\hadoop\tools\lib\hadoop-streaming-3.4.3.jar -files "file:///C:/hadoop/mapper_location.py,file:///C:/hadoop/reducer_location.py" -input /taxi_project/input/sample -output /taxi_project/output/locations -mapper "py -3.11 mapper_location.py" -reducer "py -3.11 reducer_location.py"
+hdfs dfs -cat /taxi_project/output/locations/part-00000 | Sort-Object { [double]($_ -split "`t")[1] } -Descending | Select-Object -First 10
+
+--- (e) Payment Method Analysis ---
+hdfs dfs -rm -r /taxi_project/output/payment
+hadoop jar share\hadoop\tools\lib\hadoop-streaming-3.4.3.jar -files "file:///C:/hadoop/mapper_payment.py,file:///C:/hadoop/reducer_payment.py" -input /taxi_project/input/sample -output /taxi_project/output/payment -mapper "py -3.11 mapper_payment.py" -reducer "py -3.11 reducer_payment.py"
+hdfs dfs -cat /taxi_project/output/payment/part-00000
+
+--- (f) Distance-Based Fare Analysis ---
+hdfs dfs -rm -r /taxi_project/output/distance
+hadoop jar share\hadoop\tools\lib\hadoop-streaming-3.4.3.jar -files "file:///C:/hadoop/mapper_distance.py,file:///C:/hadoop/reducer_distance.py" -input /taxi_project/input/sample -output /taxi_project/output/distance -mapper "py -3.11 mapper_distance.py" -reducer "py -3.11 reducer_distance.py"
+hdfs dfs -cat /taxi_project/output/distance/part-00000
+
+--- (g) Busiest Pickup-Drop-off Routes ---
+hdfs dfs -rm -r /taxi_project/output/routes
+hadoop jar share\hadoop\tools\lib\hadoop-streaming-3.4.3.jar -files "file:///C:/hadoop/mapper_route.py,file:///C:/hadoop/reducer_route.py" -input /taxi_project/input/sample -output /taxi_project/output/routes -mapper "py -3.11 mapper_route.py" -reducer "py -3.11 reducer_route.py"
+hdfs dfs -cat /taxi_project/output/routes/part-00000 | py -3.11 -c "import sys; lines=[l.rstrip().split(chr(9)) for l in sys.stdin]; lines.sort(key=lambda x: float(x[3]), reverse=True); [print(chr(9).join(l)) for l in lines[:20]]"
+hdfs dfs -cat /taxi_project/output/routes/part-00000 | py -3.11 -c "import sys; lines=[l.rstrip().split(chr(9)) for l in sys.stdin]; lines.sort(key=lambda x: int(x[1]), reverse=True); [print(chr(9).join(l)) for l in lines[:20]]"
+
+--- (h) Trip Duration Analysis ---
+hdfs dfs -rm -r /taxi_project/output/duration
+hadoop jar share\hadoop\tools\lib\hadoop-streaming-3.4.3.jar -files "file:///C:/hadoop/mapper_duration.py,file:///C:/hadoop/reducer_duration.py" -input /taxi_project/input/sample -output /taxi_project/output/duration -mapper "py -3.11 mapper_duration.py" -reducer "py -3.11 reducer_duration.py"
+hdfs dfs -cat /taxi_project/output/duration/part-00000
+
+--- (i) Anomaly Detection ---
+hdfs dfs -rm -r /taxi_project/output/anomalies
+hadoop jar share\hadoop\tools\lib\hadoop-streaming-3.4.3.jar -files "file:///C:/hadoop/mapper_anomaly.py,file:///C:/hadoop/reducer_anomaly.py" -input /taxi_project/input/sample -output /taxi_project/output/anomalies -mapper "py -3.11 mapper_anomaly.py" -reducer "py -3.11 reducer_anomaly.py"
+hdfs dfs -cat /taxi_project/output/anomalies/part-00000
+
+-----------------------------------------------------------------------
+7. MULTI-STAGE MAPREDUCE (COMPULSORY)
+   Stage 1 = the (c/d) locations job above (already produces
+   /taxi_project/output/locations as the intermediate HDFS output).
+   Stage 2 consumes it directly:
+-----------------------------------------------------------------------
+hdfs dfs -rm -r /taxi_project/output/top_revenue
+hadoop jar share\hadoop\tools\lib\hadoop-streaming-3.4.3.jar -files "file:///C:/hadoop/mapper_top_revenue.py,file:///C:/hadoop/reducer_top_revenue.py" -input /taxi_project/output/locations -output /taxi_project/output/top_revenue -mapper "py -3.11 mapper_top_revenue.py" -reducer "py -3.11 reducer_top_revenue.py"
+hdfs dfs -cat /taxi_project/output/top_revenue/part-00000
+
+-----------------------------------------------------------------------
+8. FULL-DATASET ATTEMPT (FAILED - kept for reference / Limitations section)
+-----------------------------------------------------------------------
+hadoop jar share\hadoop\tools\lib\hadoop-streaming-3.4.3.jar -files "file:///C:/hadoop/mapper_hourly.py,file:///C:/hadoop/reducer_hourly.py" -input /taxi_project/input/cleaned -output /taxi_project/output/hourly_full -mapper "py -3.11 mapper_hourly.py" -reducer "py -3.11 reducer_hourly.py"
+REM Result: FAILED with "Exceeded MAX_FAILED_UNIQUE_FETCHES; bailing-out"
+REM (shuffle fetch errors) - see report Section 15, Limitations.
+
+-----------------------------------------------------------------------
+9. PERFORMANCE COMPARISON (Pandas side)
+-----------------------------------------------------------------------
+py -3.11 scripts\pandas_hourly_500k.py
+
+=======================================================================
+ END OF commands.txt
+=======================================================================
